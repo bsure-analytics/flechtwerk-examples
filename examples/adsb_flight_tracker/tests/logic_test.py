@@ -242,6 +242,7 @@ def test_wrap_response_nests_response_config_and_metadata() -> None:
     assert value[CONFIG][NAME] == "london"
     assert value[METADATA][FETCHED_AT] == fetched_at
     assert value[METADATA][FETCH_DURATION] == duration  # a timedelta, round-tripped
+    assert value.raw["metadata"]["fetch_duration"] == "PT0.0425S"  # ISO 8601 on the wire
     response = value[RESPONSE]
     assert float(response[NOW]) == 1_700_000_000_000
     assert [a[HEX] for a in response[AC]] == ["abc123"]  # the ac[] array is preserved verbatim

@@ -8,10 +8,11 @@ deliberately, every field a detection, a sweep, a status snapshot, an event, or 
 state carries is a declared ``Attribute``. The framework's "declare only what you compute
 with" rule is about not re-declaring a schema you don't own; here we own the whole schema.
 
-**Every clock is upstream-owned.** ``ACQUIRED_AT`` is the satellite's own acquisition instant
-(``acq_date`` + ``acq_time``, UTC); ``SWEEP_AT`` / ``FETCHED_AT`` are the server ``Date`` of
-the poll that produced the record. No stage ever reads a wall clock, so every code path stays
-drivable from the logic tier. Timestamps are aware-UTC ``datetime``s at the typed edge (the
+**Every clock on a record is upstream-owned.** ``ACQUIRED_AT`` is the satellite's own
+acquisition instant (``acq_date`` + ``acq_time``, UTC); ``SWEEP_AT`` / ``FETCHED_AT`` are the
+server ``Date`` of the poll that produced the record. The one wall clock is ingest's injected
+``clock``, and it decides only *whether a region is due* (:data:`POLLED_AT`) — it never lands in
+a record, so every data path stays drivable from the logic tier. Timestamps are aware-UTC ``datetime``s at the typed edge (the
 ``DATETIME`` codec renders ISO-8601, which ClickHouse ingests directly).
 
 Codecs are exact-type: ``FLOAT`` rejects ``int`` (the CSV parser wraps every number in
@@ -195,7 +196,7 @@ MERGED_INTO: Final = Attribute("merged_into", STR, optional=True)
 every other kind. Two fires merge when a new detection bridges them — one blaze that the
 satellites first caught as two separate hotspot groups."""
 
-# --- Extractor state: the bounded, event-time-pruned dedupe seen-set ---
+# --- Extractor state: the bounded, event-time-pruned dedupe seen-set, and the poll stamp ---
 
 SEEN: Final = Attribute("seen", DICT(LIST(STR)))
 """``{acq_date: [detection_id, …]}`` — the ingest stage's whole cursor.
@@ -208,6 +209,16 @@ already emitted. Bucketing by ``acq_date`` makes pruning trivial: once a date fa
 ``DAY_RANGE`` window it can never reappear, so the whole bucket drops. Hard-capped as well
 (``ingest.SEEN_HARD_CAP``) because each State is ONE changelog record under the broker's ~1 MB
 ceiling — the GDELT lesson, here as a first-class teaching point."""
+POLLED_AT: Final = Attribute("polled_at", DATETIME)
+"""When this region's last **completed** poll started, by ingest's wall clock — what makes the
+FIRMS quota survive a restart (``ingest.POLL_EVERY``).
+
+The runner keeps no memory of when it last polled: every process start polls every config at
+once. The state does remember — it is restored from the changelog before the first poll — so
+a region whose stamp is younger than ``POLL_EVERY`` returns before issuing a request. Written
+only in the poll's final ``State`` (beside :data:`SEEN`, so it costs no extra changelog record),
+which means a crashed poll never stamps and the restart polls it again. Absent on a region that
+has never completed a poll."""
 
 # --- Transformer state: the persistent fire objects ---
 

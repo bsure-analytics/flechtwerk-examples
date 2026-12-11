@@ -170,7 +170,7 @@ only knowingly. Here is the reasoning:
   ops caller quiets httpx's INFO request log, and an HTTP error's traceback still shows the URL
   (worth knowing before you paste one).
 - **The cost is bounded — but you have to count it.** Two GETs per region per poll, each billed
-  as *several* transactions (~4 for a 10° box over two days), at the 15-minute poll interval:
+  as *several* transactions (~4 for a 10° box over two days), every 15 minutes:
   20 named regions cost ~160 transactions per round, nowhere near the meter. A few hundred
   regions is a different animal — see "Count your quota" under the world watch, which is what
   sets that interval. Watch the `mapkey_status` endpoint above rather than trusting the
@@ -322,10 +322,15 @@ free. Three design points:
   answer is two — ~5 600 transactions, over the line. That is not a theoretical worry:
   **2026-07-27 the world watch exhausted the key**, after which FIRMS 400s every request, the
   cycle dies, the supervisor restarts it, and the fresh round re-spends the next window
-  immediately — an exhausted quota that can never drain. Hence `POLL_INTERVAL = 15 minutes`
-  (one round per window, with a full round of headroom for exactly that restart), and hence the
-  stage now **latches the first 400 and stops sending** so a doomed round costs one request
-  instead of 700. Check
+  immediately — an exhausted quota that can never drain. Hence `POLL_EVERY = 15 minutes` (one
+  round per window), hence the stage now **latches the first 400 and stops sending** so a doomed
+  round costs one request instead of 700, and hence **the interval lives in each region's state,
+  not in the runner**: a runner-side interval restarts its count with the process, so *any*
+  restart within ten minutes of a round used to fire a second one, over the line on its own.
+  Each region keeps the start of its last completed poll (`polled_at`) beside its seen-set, the
+  runner merely checks every minute, and a region that isn't due returns without a request — a
+  restart waits out the rest of the interval, a crashed poll (never stamped) is retried at the
+  next check, and downtime past the due time is made up exactly once. Check
   `https://firms.modaps.eosdis.nasa.gov/mapserver/mapkey_status/?MAP_KEY=<your key>` after your
   first round rather than trusting these numbers to hold; NASA will raise the limit on request,
   which is the real fix if you want the world watch polled faster. And note the scale-out story
@@ -345,10 +350,11 @@ GET ~560, leaving rectangular holes over the Zambian savanna where the round's t
 its first poll — a quiet tile without even a sweep is the tell). `uv run poe wildfire` already
 wraps both stages in a restart-on-10s loop; a bare `run-wildfire-ingest` is for a terminal
 where you *watch* it. A restart is cheap on Kafka (the seen-set restores, so re-polls re-emit
-nothing) but re-spends the round's transactions, so back-to-back restarts can brush the quota
-until a 10-minute window resets. That drains by itself *because* a rejected key now stops the
-round at its first 400 — with the whole round still firing, the restart loop was the thing
-keeping the key exhausted, which is how 2026-07-27's incident went.
+nothing) and on the quota: regions polled within the last 15 minutes stay quiet, so only the
+round's unfinished tail is polled again — exactly the holes a timeout left. An exhausted key
+drains by itself *because* a rejected key now stops the round at its first 400 — with the whole
+round still firing, the restart loop was the thing keeping the key exhausted, which is how
+2026-07-27's incident went.
 
 ## Caveats (read these)
 

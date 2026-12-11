@@ -235,6 +235,25 @@ stream, the credential encrypted on the config topic).
   arb math runs on `Decimal` (the `LEGS` state stores them `DECIMAL.encode`d, since
   `ANY` refuses a `Decimal`). Measurements a source sends as JSON numbers (SMARD's
   MWh, sensor readings) stay `FLOAT` — `json.loads` has already made them floats.
+- **A duration in a record goes through `TIMEDELTA`** (0.21.0+) — a `timedelta` on the
+  wire as an ISO 8601 duration (`"PT15M"`, `"PT0.231874S"`), never a number whose unit
+  lives in the key name. `adsb_flight_tracker` is the user: `fetch_duration` in the
+  `adsb-raw` metadata, which a hand-rolled seconds-as-a-JSON-number `Codec` carried before
+  0.21.0 — nothing downstream reads it numerically (ClickHouse never sees `adsb-raw`), so
+  the switch changed no table. Durations that ClickHouse *does* compute with stay numbers
+  (`f1`'s `*_ms` lap and sector times, cast to `UInt32` columns the dashboards chart).
+- **An expensive source is gated on a persisted poll time** (0.21.0's extractor guide) —
+  the runner keeps no memory across restarts, so a `poll_interval` restarts its count with
+  the process and every restart polls every config at once. Where that costs a quota,
+  keep the start of the last *completed* poll in `State`, written only in the final yield,
+  and return before any request while it is younger than the interval; `poll_interval`
+  then only sets how late a due poll may start. `wildfire_watch` is the user (`POLLED_AT`
+  beside `SEEN`, `ingest.POLL_EVERY` 15 min, runner checks every minute — one restart
+  within ten minutes of a world round used to exhaust NASA's 5000/10 min key), and
+  `adsb_flight_tracker`'s boundary loader already had the shape (`CHECKED_AT`). Sources
+  that are cheap to re-ask don't need it: GTFS's static loader sends `If-None-Match` (a
+  restart costs one 304), TMDB's hourly re-list of the open day is a few pages, and the
+  rest poll free APIs every few seconds to minutes.
 - **A config topic has a sanctioned write direction** (0.9.4+) — a stage may declare
   a config topic *and* yield a `Message` naming it; the write rides the task
   transaction like any other output, and the group-less config consumer's

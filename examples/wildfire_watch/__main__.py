@@ -33,20 +33,13 @@ from examples._setup import load_keyring
 from .ingest import stage as ingest_stage
 from .tracker import stage as tracker_stage
 
-POLL_INTERVAL = timedelta(minutes=15)
-"""Two GETs per region per poll (NOAA-20 + NOAA-21).
+POLL_INTERVAL = timedelta(minutes=1)
+"""How often the runner *checks* each region — so how late a due poll may start.
 
-Freshness costs nothing here: NRT data lands up to ~3 h after acquisition and a satellite revisit
-is hours apart, so a faster cadence mostly re-fetches the same rows. **NASA's meter sets the
-number.** The quota is 5000 transactions per 10-minute interval, an area request is billed as
-several transactions (~4, measured), and the framework polls *every* active config concurrently
-per cycle — so one round costs ``regions × 2 × ~4`` transactions in a burst, and the interval has
-to keep two rounds out of one 10-minute window. The world watch is the binding case: ~350 tiles
-≈ 2800 transactions per round, which at the original 5 minutes put **two rounds inside every
-window (~5600 > 5000)** and exhausted the key — after which FIRMS 400s everything and the crash
-loop re-spends immediately, so the quota never drains. 15 minutes leaves a full round of headroom
-for exactly that restart. A handful of named regions is nowhere near the meter (20 regions ≈ 160
-transactions per round) and may be polled faster if you want a livelier demo."""
+Not how often FIRMS is polled: that is ``ingest.POLL_EVERY`` (15 minutes, set by NASA's quota),
+kept per region in the stage's state so that a restart waits out the rest of the interval
+instead of firing a fresh round. A region that is not due costs one state read and no request,
+so checking every minute is free."""
 
 
 def _run_ingest() -> None:

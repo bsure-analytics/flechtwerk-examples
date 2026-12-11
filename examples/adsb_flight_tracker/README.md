@@ -48,7 +48,8 @@ as that country's data goes — not just the polled one.
 - **Split ingestion from transformation — and keep the raw feed.** `AdsbIngest`
   writes each poll to `adsb-raw` as three **nested Records** — the whole response
   untouched, the `config` that produced it, and `metadata` provenance
-  (`fetched_at` + a `fetch_duration` timedelta). Nesting keeps the uncontrolled
+  (`fetched_at` + a `fetch_duration`, a `TIMEDELTA` that reads `"PT0.231874S"` on the
+  wire). Nesting keeps the uncontrolled
   feed schema in its own namespace (no key can collide with ours). The feed is
   live and un-replayable, so capturing raw is the only way to keep history:
   improve the enrichment later and reprocess `adsb-raw` from the changelog instead

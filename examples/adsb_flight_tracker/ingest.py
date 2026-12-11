@@ -4,7 +4,7 @@ Stage 1 of the pipeline. It polls adsb.lol's radius endpoint once per region and
 emits **one** ``adsb-raw`` message per poll, structured as three nested Records:
 the whole response verbatim (the entire ``ac[]`` array intact), the ``config``
 that produced it, and ``metadata`` provenance (``fetched_at`` and a
-``fetch_duration`` timedelta). Nesting keeps the *uncontrolled* feed schema in its
+``fetch_duration`` ``TIMEDELTA``, an ISO 8601 duration on the wire). Nesting keeps the *uncontrolled* feed schema in its
 own namespace, so a feed key can never collide with our fields.
 
 Why wrap-and-forward instead of unrolling here: the adsb.lol feed is live and

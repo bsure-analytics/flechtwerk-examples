@@ -54,6 +54,7 @@ from examples.wildfire_watch.attributes import (
     NAME,
     NEW_DETECTIONS,
     NORTH,
+    POLLED_AT,
     REGION,
     SATELLITE,
     SCAN,
@@ -65,7 +66,7 @@ from examples.wildfire_watch.attributes import (
     WEST,
 )
 from examples.wildfire_watch.geocoding import NominatimGeocoder
-from examples.wildfire_watch.ingest import PAD_DEG, SOURCES, FirmsIngest
+from examples.wildfire_watch.ingest import PAD_DEG, POLL_EVERY, SOURCES, FirmsIngest
 from examples.wildfire_watch.tracker import ACTIVE, EXTINGUISHED, IGNITION, tracker
 from examples.wildfire_watch.tracking import EXTINGUISH_AFTER
 
@@ -157,12 +158,15 @@ def _handler(clock: dict, bodies: dict, paths: list[str], *, status: int = 200):
 def _stage(clock: dict, *, n20: str = N20_CSV, n21: str = N21_CSV,
            status: int = 200, geocode: bool = False) -> tuple[FirmsIngest, dict, list[str]]:
     """A ``FirmsIngest`` wired to the mock transport. Returns the stage, the mutable body map
-    (so a test can change what the *next* poll sees), and the recorded request paths."""
+    (so a test can change what the *next* poll sees), and the recorded request paths. The stage's
+    wall clock reads the same ``clock`` as the ``Date`` header, so advancing it past
+    ``POLL_EVERY`` is what makes the region due again."""
     bodies = {SOURCES[0]: n20, SOURCES[1]: n21}
     paths: list[str] = []
     client = httpx.AsyncClient(transport=httpx.MockTransport(_handler(clock, bodies, paths, status=status)))
     geocoder = NominatimGeocoder(client=client, search_url=NOMINATIM_SEARCH) if geocode else None
-    stage = FirmsIngest(client=client, base_url=FIRMS_BASE, geocoder=geocoder)
+    stage = FirmsIngest(client=client, base_url=FIRMS_BASE, geocoder=geocoder,
+                        clock=lambda: clock["date"])
     return stage, bodies, paths
 
 
@@ -265,7 +269,7 @@ async def test_ingest_second_poll_emits_only_the_new_rows() -> None:
         # The later poll's view: NOAA-20 now returns a genuine superset, NOAA-21 is unchanged.
         producer.sent.clear()
         bodies[SOURCES[0]] = N20_LATER_CSV
-        clock["date"] = _T + timedelta(minutes=5)
+        clock["date"] = _T + POLL_EVERY
         await runner.poll_one(runner.entries[REGION_SLUG])
 
     assert first_count == N20_ROWS + N21_ROWS
@@ -273,7 +277,7 @@ async def test_ingest_second_poll_emits_only_the_new_rows() -> None:
     assert len(new) == N20_LATER_ROWS - N20_ROWS             # 11 genuinely new rows, no duplicates
     sweep = _of_kind(producer, DETECTIONS_TOPIC, "sweep")
     assert len(sweep) == 1 and sweep[0]["new_detections"] == len(new)
-    assert sweep[0]["sweep_at"] == "2026-07-25T18:05:00Z"    # the clock advanced
+    assert sweep[0]["sweep_at"] == "2026-07-25T18:15:00Z"    # the clock advanced
 
     state = await runner.tasks[0].store.get(REGION_SLUG)
     assert sum(len(ids) for ids in state[SEEN].values()) == N20_LATER_ROWS + N21_ROWS
@@ -286,12 +290,94 @@ async def test_ingest_repolling_identical_bodies_emits_only_a_sweep() -> None:
     async with stage:
         await runner.poll_one(runner.entries[REGION_SLUG])
         producer.sent.clear()
-        clock["date"] = _T + timedelta(minutes=5)
+        clock["date"] = _T + POLL_EVERY
         await runner.poll_one(runner.entries[REGION_SLUG])
 
     records = _sent(producer, DETECTIONS_TOPIC)
     assert [r["kind"] for r in records] == ["sweep"]         # nothing new, but the clock still beats
     assert records[0]["new_detections"] == 0
+
+
+async def test_ingest_stamps_the_poll_beside_the_seen_set() -> None:
+    stage, _, _ = _stage({"date": _T})
+    runner, _ = await _poll(stage, CONFIG_WITH_BBOX)
+    async with stage:
+        await runner.poll_one(runner.entries[REGION_SLUG])
+
+    state = await runner.tasks[0].store.get(REGION_SLUG)
+    assert state[POLLED_AT] == _T
+    assert state.raw["polled_at"] == "2026-07-25T18:00:00Z"
+
+
+async def test_ingest_a_region_not_yet_due_sends_nothing() -> None:
+    # The runner checks far more often than FIRMS is polled: a check inside POLL_EVERY is one
+    # state read — no request, no record, and the stamp stays where the last real poll put it.
+    clock = {"date": _T}
+    stage, _, paths = _stage(clock)
+    runner, producer = await _poll(stage, CONFIG_WITH_BBOX)
+    async with stage:
+        await runner.poll_one(runner.entries[REGION_SLUG])
+        requests = len(paths)
+        producer.sent.clear()
+        clock["date"] = _T + POLL_EVERY - timedelta(seconds=1)
+        await runner.poll_one(runner.entries[REGION_SLUG])
+
+    assert requests == len(SOURCES) and len(paths) == requests
+    assert producer.sent == []
+    state = await runner.tasks[0].store.get(REGION_SLUG)
+    assert state[POLLED_AT] == _T
+
+
+async def test_ingest_a_restart_waits_out_the_interval() -> None:
+    # The quota incident's second half: a runner-side interval restarts its count with the
+    # process, so every restart fired a whole round. The stamp rides the restored state, so a
+    # fresh process inside POLL_EVERY sends nothing — and polls once the interval is up.
+    clock = {"date": _T}
+    stage, _, _ = _stage(clock)
+    runner, _ = await _poll(stage, CONFIG_WITH_BBOX)
+    async with stage:
+        await runner.poll_one(runner.entries[REGION_SLUG])
+
+    restarted, bodies, paths = _stage(clock)
+    runner2, producer2 = await _poll(restarted, CONFIG_WITH_BBOX)
+    runner2.tasks[0].store.inner.store = dict(runner.inner_store.store)  # what the restore delivers
+    async with restarted:
+        clock["date"] = _T + timedelta(minutes=2)
+        await runner2.poll_one(runner2.entries[REGION_SLUG])
+        assert paths == [] and producer2.sent == []
+
+        bodies[SOURCES[0]] = N20_LATER_CSV
+        clock["date"] = _T + POLL_EVERY
+        await runner2.poll_one(runner2.entries[REGION_SLUG])
+
+    assert len(paths) == len(SOURCES)
+    new = _of_kind(producer2, DETECTIONS_TOPIC, "detection")
+    assert len(new) == N20_LATER_ROWS - N20_ROWS                  # the seen-set restored too
+
+
+async def test_ingest_a_failed_poll_leaves_the_stamp_so_the_region_stays_due() -> None:
+    # Let it crash: the stamp is written only with the final State, so a poll that dies is
+    # polled again at the next check instead of waiting out a full interval.
+    clock = {"date": _T}
+    stage, bodies, paths = _stage(clock)
+    runner, _ = await _poll(stage, CONFIG_WITH_BBOX)
+    async with stage:
+        await runner.poll_one(runner.entries[REGION_SLUG])
+        bodies[SOURCES[1]] = ERROR_BODY                           # a 200 that isn't CSV
+        clock["date"] = _T + POLL_EVERY
+        with pytest.raises(RuntimeError, match="FIRMS did not return area CSV"):
+            await runner.poll_one(runner.entries[REGION_SLUG])
+        state = await runner.tasks[0].store.get(REGION_SLUG)
+        assert state[POLLED_AT] == _T                             # unadvanced
+
+        bodies[SOURCES[1]] = N21_CSV
+        clock["date"] = _T + POLL_EVERY + timedelta(minutes=1)    # the next check retries
+        before = len(paths)
+        await runner.poll_one(runner.entries[REGION_SLUG])
+
+    assert len(paths) == before + len(SOURCES)
+    state = await runner.tasks[0].store.get(REGION_SLUG)
+    assert state[POLLED_AT] == _T + POLL_EVERY + timedelta(minutes=1)
 
 
 async def test_ingest_quiet_region_still_emits_the_sweep() -> None:

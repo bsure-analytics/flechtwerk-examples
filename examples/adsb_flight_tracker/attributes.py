@@ -25,18 +25,9 @@ Consequences worth knowing:
   :func:`altitude_ft`, which reads ``"ground"`` as ``None`` (no numeric altitude),
   never a fabricated ``0``.
 """
-from datetime import timedelta
 from typing import Final
 
-from flechtwerk.attribute import ANY, Attribute, Codec, DATETIME, DICT, FLOAT, INT, LIST, RECORD, SET, STR
-
-# A custom codec — a small showcase of the Attributes feature's extensibility: a
-# duration is fractional seconds on the wire (a JSON number; ``total_seconds()``
-# keeps sub-millisecond precision), a ``timedelta`` in code.
-DURATION: Final = Codec(
-    decode=lambda seconds: timedelta(seconds=seconds),
-    encode=lambda duration: duration.total_seconds(),
-)
+from flechtwerk.attribute import ANY, Attribute, DATETIME, DICT, FLOAT, INT, LIST, RECORD, SET, STR, TIMEDELTA
 
 # --- Config: one record per region to poll (wire key = region name) ---
 
@@ -69,9 +60,10 @@ METADATA: Final = Attribute("metadata", RECORD)
 """Poll provenance, nested: ``FETCHED_AT`` and ``FETCH_DURATION``."""
 FETCHED_AT: Final = Attribute("fetched_at", DATETIME)
 """Wall-clock time ingest received the response (in ``METADATA``) — feed-latency provenance."""
-FETCH_DURATION: Final = Attribute("fetch_duration", DURATION)
-"""adsb.lol request duration, a ``timedelta`` via the custom ``DURATION`` codec
-(seconds on the wire), in ``METADATA`` — poll-health provenance."""
+FETCH_DURATION: Final = Attribute("fetch_duration", TIMEDELTA)
+"""adsb.lol request duration, a ``timedelta`` in code and an ISO 8601 duration on the
+wire (``"PT0.231874S"`` — the unit travels with the value, so Kafbat reads it
+without a key-name convention), in ``METADATA`` — poll-health provenance."""
 AC: Final = Attribute("ac", LIST(RECORD))
 """The aircraft array on the response — a list of nested Records; ``[]`` when empty."""
 NOW: Final = Attribute("now", ANY)

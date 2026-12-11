@@ -176,28 +176,28 @@ wheels = [
 
 [[package]]
 name = "flechtctl"
-version = "0.20.1"
+version = "0.21.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "joserfc" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f0/e8/92bfef65c5d323243b8b5659ae96daab5ef4be40ea6614f4a5fc0fba93a1/flechtctl-0.20.1.tar.gz", hash = "sha256:c5098825aa4a3b7973a85d110507579a11932c60134ead5e8a28fa1156fe68a2", size = 36202, upload-time = "2026-11-24T20:49:40.424Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a3/53/32d574f48929a8b2e0adf4a578bae8d69414f5a0b63f6030cbdb27b6c517/flechtctl-0.21.0.tar.gz", hash = "sha256:ca156a992d821cb5c03918c85e6a0e4e6452f39764487163901133c4c7b81cea", size = 36275, upload-time = "2026-12-11T12:14:30.488Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/41/6c/fff4e3f55570e1f53f9be0fa28f1dcb1bde79f0dd1412232d7b555dd0548/flechtctl-0.20.1-py3-none-any.whl", hash = "sha256:f0616ed141ea645e4c6fad0712b1eb12a3ea7d03c5e3490646db8dd8ade3bfa7", size = 25295, upload-time = "2026-11-24T20:49:38.236Z" },
+    { url = "https://files.pythonhosted.org/packages/fc/ca/cc5978173c4422bc4bbc6a2b65b046248fddb30483b9892994d8f675783c/flechtctl-0.21.0-py3-none-any.whl", hash = "sha256:d449133045fe1190677e8cc7b1a5a136fb396610f23ec71fc5b522e3091d8b86", size = 25294, upload-time = "2026-12-11T12:14:28.13Z" },
 ]
 
 [[package]]
 name = "flechtwerk"
-version = "0.20.1"
+version = "0.21.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiokafka" },
     { name = "prometheus-client" },
     { name = "reactor-di" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/91/9f/335fca775d08f337e2a91d3b60c246e9876bc8b870a596408a098052720f/flechtwerk-0.20.1.tar.gz", hash = "sha256:2a853536d28c89343c83966ef4c6fa8c7ef47da13b9640220afb06a8f88c2573", size = 806541, upload-time = "2026-11-24T20:49:41.344Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7d/cf/357c8dca6592fa5dd4c5d391c4fe10a15e82a69328dec17d1e94d0fdbbe1/flechtwerk-0.21.0.tar.gz", hash = "sha256:c0303f0d608da220fa0d53e16fc57fb3d5ee189f00c381a5cae1a3e075450c21", size = 813059, upload-time = "2026-12-11T12:14:31.422Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/42/5a/7291d8dd425d3ddcc6139afc1336b643a7f7eaee8fef00fed0fc869ffdf4/flechtwerk-0.20.1-py3-none-any.whl", hash = "sha256:98aebf9b786cc326ac7ea21cd4e9b82c02d7bc05d7db3c2ca0af82678102a9b7", size = 122819, upload-time = "2026-11-24T20:49:39.264Z" },
+    { url = "https://files.pythonhosted.org/packages/97/ac/2dcaeda53a9b3c0246f15a13d32f6416335517662110f42e8cfd28e330e5/flechtwerk-0.21.0-py3-none-any.whl", hash = "sha256:2c5b083800352725acdc2cc844754f631112639b3878d9806534ae4e3517ddb0", size = 124499, upload-time = "2026-12-11T12:14:29.319Z" },
 ]
 
 [package.optional-dependencies]
@@ -231,7 +231,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "flechtwerk", extras = ["mqtt", "secrets"], specifier = "==0.20.1" },
+    { name = "flechtwerk", extras = ["mqtt", "secrets"], specifier = "==0.21.0" },
     { name = "gtfs-realtime-bindings", specifier = ">=1.0" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "tzdata", specifier = ">=2024.1" },

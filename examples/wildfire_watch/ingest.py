@@ -36,12 +36,20 @@ on a missing secret.
 **Let it crash — but don't burn the quota on the way down.** HTTP errors, an invalid key, an
 over-quota response, or a body that isn't CSV all raise: there is one upstream and no remedy a
 retry loop could apply, so the poll cadence plus the supervisor's restart *is* the recovery.
-The one refinement the world watch forced (see :meth:`FirmsIngest._fetch_area`): FIRMS answers a
+The first refinement the world watch forced (see :meth:`FirmsIngest._fetch_area`): FIRMS answers a
 **bad key and an exhausted quota with the same 400** ``Invalid MAP_KEY.``, and the framework
 polls every active config *concurrently* per cycle, so at world scale a rejected key would spend
 ~700 doomed requests before the cycle raised — the exact spend that keeps a quota exhausted
 across restarts. So the first 400 latches, later polls in that cycle raise without a request,
 and the message names both causes plus the endpoint that tells them apart.
+
+**The second: a restart doesn't re-spend the round.** The runner polls every config the moment
+a process starts, so every restart used to fire a full extra round — at world scale a second
+round inside one 10-minute window, which is over the quota on its own. Each region now keeps the
+start of its last completed poll in its state (:data:`POLLED_AT`), and
+:meth:`FirmsIngest.poll` returns without a request while that stamp is younger than
+:data:`POLL_EVERY`. The ops caller's ``poll_interval`` is only how often the runner *checks*; the
+source is polled every ``POLL_EVERY``, restarts included.
 
 Data courtesy of NASA FIRMS — see the README's attribution.
 """
@@ -49,7 +57,7 @@ import csv
 import hashlib
 import io
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import date, datetime, time, timedelta, timezone
 from email.utils import parsedate_to_datetime
 
@@ -77,6 +85,7 @@ from .attributes import (
     NAME,
     NEW_DETECTIONS,
     NORTH,
+    POLLED_AT,
     REGION,
     REGIONS_TOPIC,
     SATELLITE,
@@ -114,12 +123,29 @@ QUOTA_TRANSACTIONS = 5_000
 
 An area request is billed as **several** transactions (measured ~4 for a 10° box over
 :data:`DAY_RANGE` days), so the spend an operator has to reason about is regions × ``SOURCES`` ×
-~4 per poll round — the arithmetic that decides the ops caller's poll interval, and the one thing
-worth having in front of you the moment the key is rejected."""
+~4 per poll round — the arithmetic that decides :data:`POLL_EVERY`, and the one thing worth
+having in front of you the moment the key is rejected."""
 
 QUOTA_INTERVAL_MINUTES = 10
 """The quota's sliding window. Also how long an exhausted key takes to recover — provided the
 polling actually stops, which is what the :data:`~FirmsIngest._rejected` latch is for."""
+
+POLL_EVERY = timedelta(minutes=15)
+"""How often each region is actually polled — two GETs per region (NOAA-20 + NOAA-21).
+
+Freshness costs nothing here: NRT data lands up to ~3 h after acquisition and a satellite revisit
+is hours apart, so a faster cadence mostly re-fetches the same rows. **NASA's meter sets the
+number.** An area request is billed as several transactions (~4, measured), and the framework
+polls *every* due config concurrently per cycle — so one round costs ``regions × 2 × ~4``
+transactions in a burst, and no two rounds may share one :data:`QUOTA_INTERVAL_MINUTES` window.
+The world watch is the binding case: ~350 tiles ≈ 2800 transactions per round, which at the
+original 5 minutes put **two rounds inside every window (~5600 > 5000)** and exhausted the key.
+
+The interval is kept per region in the state (:data:`POLLED_AT`), not in the runner, because
+only the state survives a restart: a runner-side interval restarts its count with the process,
+so each restart re-fired a whole round — one restart within ten minutes of a round was enough to
+exhaust the key, however long the interval. A handful of named regions is nowhere near the meter
+(20 regions ≈ 160 transactions per round) and may be polled faster if you want a livelier demo."""
 
 DAY_RANGE = 2
 """How many days of the rolling window to request (FIRMS accepts 1..5).
@@ -160,6 +186,11 @@ quota notice served as 200 from being parsed into zero detections and silently r
 _ID_SEPARATOR = "\x1f"
 """ASCII unit separator, joining the identity fields before hashing so that no combination of
 field values can collide by concatenation (a coordinate can't run into a date)."""
+
+
+def utc_now() -> datetime:
+    """The live wall clock, aware UTC — :class:`FirmsIngest`'s default ``clock``."""
+    return datetime.now(timezone.utc)
 
 
 def parse_area_csv(text: str) -> list[dict[str, str]]:
@@ -289,8 +320,9 @@ class FirmsIngest(Extractor):
     """Polls both VIIRS satellites for each watch region → ``wildfire-detections``.
 
     Subclasses ``Extractor`` to own the ``httpx`` client (built in ``__aenter__``, closed in
-    ``__aexit__``) and the geocoder; tests inject a ``MockTransport`` client and a fake geocoder,
-    so no network is touched off the live path. The MAP_KEY comes from the
+    ``__aexit__``) and the geocoder; tests inject a ``MockTransport`` client, a fake geocoder and
+    a pinned ``clock`` (which only decides whether a region is due), so no network is touched off
+    the live path. The MAP_KEY comes from the
     ``wildfire-credentials`` config topic — see the module docstring.
     """
 
@@ -298,9 +330,11 @@ class FirmsIngest(Extractor):
 
     def __init__(self, client: httpx.AsyncClient | None = None, *,
                  base_url: str = FIRMS_BASE_URL, detections_topic: str = DETECTIONS_TOPIC,
-                 geocoder: Geocoder | None = None) -> None:
+                 geocoder: Geocoder | None = None,
+                 clock: Callable[[], datetime] | None = None) -> None:
         super().__init__()
         self._client = client
+        self._clock = clock or utc_now
         self._warned_no_key = False
         self._base_url = base_url.rstrip("/")
         self._topic = detections_topic
@@ -413,7 +447,11 @@ class FirmsIngest(Extractor):
             f"curl {self._base_url}{MAPKEY_STATUS_PATH}<your key>")
 
     async def poll(self, config: Config, state: State) -> AsyncIterator[Message | State]:
-        """Emit this region's new detections, then its sweep marker, then the seen-set.
+        """Emit this region's new detections, then its sweep marker, then the seen-set — when due.
+
+        A region polled less than :data:`POLL_EVERY` ago returns first, before any request: one
+        state read, no transaction. The stamp goes into the final ``State`` only, so a poll that
+        crashes before it is polled again on restart.
 
         The order is the two-yield contract: messages first, the ``State`` that accounts for them
         last, so the whole poll is one transaction. On a crash the seen-set is unadvanced and the
@@ -424,10 +462,13 @@ class FirmsIngest(Extractor):
         produces them in the same order, which matters because the tracker's clustering result
         depends on arrival order (which detection founds a fire and which joins it).
         """
-        # A key FIRMS already rejected this cycle: fail without spending a request. See
-        # _fetch_area — at world scale the concurrent cycle would otherwise pay ~700 times over.
         if config.get(REGION) is None:  # the credential record, polled like every config entry
             return
+        now = self._clock()
+        if (polled_at := state.get(POLLED_AT)) is not None and now < polled_at + POLL_EVERY:
+            return  # not due — the check that keeps a restart from re-spending the round
+        # A key FIRMS already rejected this cycle: fail without spending a request. See
+        # _fetch_area — at world scale the concurrent cycle would otherwise pay ~700 times over.
         if self._rejected is not None:
             raise RuntimeError(self._rejection_message())
         if (map_key := self._map_key()) is None:
@@ -469,7 +510,7 @@ class FirmsIngest(Extractor):
         # Prune against the newest acquisition date the set knows about, not against the poll's
         # own clock: the window that matters is the one the API will keep serving.
         pruned = prune_seen(seen, date.fromisoformat(max(seen))) if seen else {}
-        yield State({SEEN: pruned})
+        yield State({SEEN: pruned, POLLED_AT: now})
 
     @staticmethod
     def _fetched_at(response: httpx.Response) -> datetime:
