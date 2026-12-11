@@ -15,6 +15,12 @@ fire lifecycle, and same-key serial processing keeps each poll's detections-befo
 intact end to end. The config topic is log-compacted so the latest record per region (or a
 tombstone) wins.
 
+``wildfire-credentials`` holds one record, yet it gets the same partition count too: it is the
+ingest's second config topic, and a token-sharded extractor's config topics form one ownership-
+token space — the framework refuses to start on differing counts. The config store reads every
+config topic whole on every instance, so the key is found wherever its one record lands. A stack
+set up when this topic had one partition is grown in place on the next run.
+
 Running the ingest stage needs a free NASA MAP_KEY, stored encrypted on ``wildfire-credentials``
 with ``request-wildfire key`` (which needs a keyring); this setup step needs neither.
 """
@@ -22,7 +28,7 @@ import asyncio
 from pathlib import Path
 
 import httpx
-from aiokafka.admin import AIOKafkaAdminClient, NewTopic
+from aiokafka.admin import AIOKafkaAdminClient, NewPartitions, NewTopic
 
 from .attributes import CREDENTIALS_TOPIC, DETECTIONS_TOPIC, EVENTS_TOPIC, REGIONS_TOPIC, STATUS_TOPIC
 
@@ -30,6 +36,15 @@ BOOTSTRAP_SERVERS = "localhost:9092"
 CLICKHOUSE_URL = "http://localhost:8123"
 
 PARTITIONS = 8
+
+TOPICS = [
+    (REGIONS_TOPIC, PARTITIONS, {"cleanup.policy": "compact"}),      # watch regions (requested, not seeded)
+    (CREDENTIALS_TOPIC, PARTITIONS, {"cleanup.policy": "compact"}),  # the one encrypted MAP_KEY record
+    (DETECTIONS_TOPIC, PARTITIONS, {}),                              # hotspot pixels + sweep markers
+    (STATUS_TOPIC, PARTITIONS, {}),                                  # per-fire status heartbeats
+    (EVENTS_TOPIC, PARTITIONS, {}),                                  # ignition / merged / extinguished
+]
+"""``(name, partitions, configs)`` for every topic the example owns."""
 
 
 async def create_topics() -> None:
@@ -43,20 +58,18 @@ async def create_topics() -> None:
     await admin.start()
     try:
         existing = set(await admin.list_topics())
-        specs = [
-            (REGIONS_TOPIC, PARTITIONS, {"cleanup.policy": "compact"}),  # watch regions (requested, not seeded)
-            (CREDENTIALS_TOPIC, 1, {"cleanup.policy": "compact"}),       # the one encrypted MAP_KEY record
-            (DETECTIONS_TOPIC, PARTITIONS, {}),                          # hotspot pixels + sweep markers
-            (STATUS_TOPIC, PARTITIONS, {}),                              # per-fire status heartbeats
-            (EVENTS_TOPIC, PARTITIONS, {}),                              # ignition / merged / extinguished
-        ]
         new = [NewTopic(name, num_partitions=parts, replication_factor=1, topic_configs=configs)
-               for name, parts, configs in specs if name not in existing]
+               for name, parts, configs in TOPICS if name not in existing]
         if new:
             await admin.create_topics(new)
             print(f"Created topics: {[t.name for t in new]}")
         else:
             print("Topics already present")
+        if CREDENTIALS_TOPIC in existing:  # grow a credentials topic from the one-partition layout
+            [described] = await admin.describe_topics([CREDENTIALS_TOPIC])
+            if len(described["partitions"]) < PARTITIONS:
+                await admin.create_partitions({CREDENTIALS_TOPIC: NewPartitions(total_count=PARTITIONS)})
+                print(f"Grew {CREDENTIALS_TOPIC} to {PARTITIONS} partitions")
     finally:
         await admin.close()
 

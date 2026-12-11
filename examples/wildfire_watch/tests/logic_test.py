@@ -63,6 +63,7 @@ from examples.wildfire_watch.attributes import (
 )
 from examples.wildfire_watch.ingest import (
     SEEN_HARD_CAP,
+    FirmsIngest,
     acquired_at,
     detection_id,
     normalize_detection,
@@ -70,6 +71,7 @@ from examples.wildfire_watch.ingest import (
     prune_seen,
 )
 from examples.wildfire_watch.request import box_of, check_box_size, overlap, slugify
+from examples.wildfire_watch.setup import TOPICS
 from examples.wildfire_watch.tiles import (
     LAND_CELLS,
     Tile,
@@ -120,6 +122,15 @@ def _row(**overrides: str) -> dict[str, str]:
         "satellite": "N20", "instrument": "VIIRS", "confidence": "n", "version": "2.0NRT",
         "bright_ti5": "311.66", "frp": "9.5", "daynight": "D",
     } | overrides
+
+
+# --- setup.py: the topic layout ---
+
+def test_the_ingest_config_topics_share_one_partition_count() -> None:
+    # A token-sharded extractor's config topics form one ownership-token space, and the runner
+    # refuses to start on differing counts — the one-record credentials topic included.
+    partitions = {name: parts for name, parts, _ in TOPICS}
+    assert len({partitions[topic] for topic in FirmsIngest.config_topics}) == 1
 
 
 # --- request.py: slugify / overlap / box_of (pure ops helpers) ---
