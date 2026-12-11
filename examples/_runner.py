@@ -7,7 +7,7 @@ dispatcher that maps a stage name to a call of :func:`run` with that stage's dem
 constants (:func:`dispatch` does the name → callable lookup).
 
 Configuration is injected here by the ops caller, never read from the environment
-— the framework's rule (see ``CLAUDE.md``). A few ops callers read the environment
+— the framework's rule (see ``AGENTS.md``). A few ops callers read the environment
 themselves and pass what they find straight in, so the *stages* stay env-free:
 ``chaos_harness``, whose harness spawns short-lived copies with an env-driven
 ``application_id`` to prove transactional fencing, and the two examples with an API
