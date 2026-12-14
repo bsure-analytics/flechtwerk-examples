@@ -65,7 +65,7 @@ services:
       start_period: 20s
       test: ["CMD-SHELL", "wget -q --spider http://localhost:3000/api/health || exit 1"]
       timeout: 5s
-    image: grafana/grafana:13.3.0
+    image: grafana/grafana:13.4.0
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
@@ -128,7 +128,7 @@ services:
 
   kafka-init:
     command: chown -R 1000:1000 /var/lib/kafka/data
-    image: alpine:3.24
+    image: alpine:3.25
     user: root
     volumes:
       - kafka:/var/lib/kafka/data
@@ -146,7 +146,7 @@ services:
     environment:
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:19092
       KAFKA_CLUSTERS_0_NAME: local
-    image: ghcr.io/kafbat/kafka-ui:v1.5.0
+    image: ghcr.io/kafbat/kafka-ui:v1.5.1
     ports:
       - "127.0.0.1:8080:8080"
 
@@ -161,7 +161,7 @@ services:
     # speaks MQTT 5 and subscribes `$share/<application_id>/<filter>`, and shared
     # subscriptions arrived in Mosquitto 2.0 (EMQX 3.0). There is no fallback in
     # the framework, so an older image would connect and then relay nothing.
-    image: eclipse-mosquitto:2.1.2-alpine
+    image: eclipse-mosquitto:2.1.4-alpine
     ports:
       - "127.0.0.1:1883:1883"
     volumes:
@@ -177,7 +177,7 @@ services:
       # Docker Desktop provides this name already; the mapping makes it work
       # on Linux too.
       - "host.docker.internal:host-gateway"
-    image: prom/prometheus:v3.16.0
+    image: prom/prometheus:v3.17.0
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
