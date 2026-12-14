@@ -52,7 +52,7 @@ def kafka_bootstrap() -> str:
     # Confluent Platform 8.4 ships Kafka 4.4, the docker-compose stack's broker.
     # Kafka 4 has no ZooKeeper, hence KRaft.
     kafka = (
-        KafkaContainer("confluentinc/cp-kafka:8.4.0")
+        KafkaContainer("confluentinc/cp-kafka:8.4.1")
         .with_kraft()
         .with_env("KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR", "1")
         .with_env("KAFKA_TRANSACTION_STATE_LOG_MIN_ISR", "1")
